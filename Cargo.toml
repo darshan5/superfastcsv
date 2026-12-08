@@ -1,0 +1,42 @@
+[package]
+name = "superfastcsv"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A fast CSV editor written in pure Rust (Windows + macOS)"
+
+[[bin]]
+name = "superfastcsv"
+path = "src/main.rs"
+
+# Headless commands as a console program (waits, prints, exit codes on Windows).
+[[bin]]
+name = "superfastcsv-cli"
+path = "src/bin/superfastcsv-cli.rs"
+# Its modules are tested in the app's binary.
+test = false
+
+[dependencies]
+# `clipboard` connects copy and paste to the system clipboard.
+eframe = { version = "0.37", default-features = false, features = ["glow", "clipboard"] }
+egui = "0.37"
+encoding_rs = "0.8"
+regex = "1"
+rfd = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+# OS secure random numbers for UUIDs and random fills.
+getrandom = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[build-dependencies]
+winresource = "0.1.34"

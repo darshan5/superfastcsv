@@ -1,0 +1,155 @@
+# Tags a version and drafts a GitHub release with builds for Windows (x64)
+# and macOS (Apple Silicon).
+#
+# Run it from the Actions tab ("Release" > "Run workflow"), optionally with a
+# version; it defaults to the version in Cargo.toml. If that tag already
+# exists it's built again (to retry a failed release). Pushing a `v*` tag
+# runs it too. The release is left as a draft to review and publish by hand.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (default: Cargo.toml)"
+        required: false
+        default: ""
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$INPUT_VERSION"
+          if [ -z "$version" ]; then
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$version' is not a version like 1.2.3"
+            exit 1
+          fi
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            # Retrying a release: build the existing tag again.
+            echo "::notice::Tag $tag already exists; building it again"
+          else
+            git tag "$tag"
+            git push origin "$tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            asset: macos-apple-silicon
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Test
+        if: runner.os == 'macOS'
+        run: cargo test --release
+
+      - name: Build the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          scripts/bundle-macos.sh ${{ matrix.target }}
+          # A disk image with the app and an Applications shortcut to drag it to.
+          mkdir dmg
+          cp -R target/${{ matrix.target }}/release/superfastcsv.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname superfastcsv -srcfolder dmg -ov -format UDZO \
+            superfastcsv-${{ needs.tag.outputs.tag }}-${{ matrix.asset }}.dmg
+
+      - name: Build the app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          Copy-Item target/${{ matrix.target }}/release/superfastcsv.exe `
+            superfastcsv-${{ needs.tag.outputs.tag }}-${{ matrix.asset }}.exe
+          # The console program for scripts: waits, prints, sets the exit code.
+          Copy-Item target/${{ matrix.target }}/release/superfastcsv-cli.exe `
+            superfastcsv-cli-${{ needs.tag.outputs.tag }}-${{ matrix.asset }}.exe
+          # Smoke test: it must run as a console program and exit 0.
+          ./superfastcsv-cli-${{ needs.tag.outputs.tag }}-${{ matrix.asset }}.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "superfastcsv-cli --version failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            superfastcsv*.dmg
+            superfastcsv*.exe
+
+  release:
+    needs: [tag, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      # The Windows installer wraps the built .exe (NSIS runs fine on Linux).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+          path: src
+      - name: Build the Windows installer
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq nsis
+          makensis -V2 -DVERSION="${TAG#v}" \
+            -DEXE="$PWD/dist/superfastcsv-$TAG-windows-x64.exe" \
+            -DCLIEXE="$PWD/dist/superfastcsv-cli-$TAG-windows-x64.exe" \
+            -DOUTFILE="$PWD/dist/superfastcsv-$TAG-windows-x64-setup.exe" \
+            src/installer/superfastcsv.nsi
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.tag.outputs.tag }}
+          name: superfastcsv ${{ needs.tag.outputs.tag }}
+          draft: true
+          generate_release_notes: true
+          files: |
+            dist/*.dmg
+            dist/*.exe
+          body: |
+            ## Downloads
+
+            - **macOS (Apple Silicon):** `superfastcsv-${{ needs.tag.outputs.tag }}-macos-apple-silicon.dmg`. Open it and drag `superfastcsv.app` to Applications. The command line tools are inside: `/Applications/superfastcsv.app/Contents/MacOS/superfastcsv-cli`.
+            - **Windows (64-bit) installer:** `superfastcsv-${{ needs.tag.outputs.tag }}-windows-x64-setup.exe` installs the app and `superfastcsv-cli.exe` for your user (no admin needed) with a Start menu shortcut, an "Open with" entry, the install folder on your PATH (optional) and an uninstaller. `setup.exe /S` installs silently.
+            - **Windows (64-bit) standalone:** `superfastcsv-${{ needs.tag.outputs.tag }}-windows-x64.exe` (the app) and `superfastcsv-cli-${{ needs.tag.outputs.tag }}-windows-x64.exe` (command line tools for scripts and AI agents: info, convert, sort, dedupe, stats, unique; a console program, so cmd and PowerShell wait for it and get its exit code). Run either as is.
+
+            The builds aren't code-signed. On macOS, the first time, right-click the app and choose Open (or run `xattr -dr com.apple.quarantine /Applications/superfastcsv.app`). On Windows, choose "More info" > "Run anyway" in the SmartScreen prompt.
