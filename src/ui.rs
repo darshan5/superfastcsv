@@ -162,6 +162,28 @@ impl App {
         if self.editing.is_none() {
             return;
         }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F2))
+            && let Some(e) = &mut self.editing
+        {
+            e.arrows_move = !e.arrows_move;
+        }
+        let arrows_move = self.editing.as_ref().is_some_and(|e| e.arrows_move);
+        // Taken before the text field sees them, so they don't move its cursor.
+        let arrow = if arrows_move {
+            ctx.input_mut(|i| {
+                [
+                    (Key::ArrowUp, (-1, 0)),
+                    (Key::ArrowDown, (1, 0)),
+                    (Key::ArrowLeft, (0, -1)),
+                    (Key::ArrowRight, (0, 1)),
+                ]
+                .into_iter()
+                .find(|&(k, _)| i.consume_key(egui::Modifiers::NONE, k))
+                .map(|(_, d)| d)
+            })
+        } else {
+            None
+        };
         let (enter, tab, esc, shift) = ctx.input(|i| {
             (
                 i.key_pressed(Key::Enter),
@@ -172,16 +194,18 @@ impl App {
         });
         if esc {
             self.editing = None;
-        } else if enter || tab {
+        } else if enter || tab || arrow.is_some() {
             self.commit_edit();
             let s = &mut self.tab_mut().sel;
             let (r, c) = s.cursor;
-            let next = match (enter, shift) {
-                (true, false) => (r + 1, c),
-                (true, true) => (r.saturating_sub(1), c),
-                (false, false) => (r, c + 1),
-                (false, true) => (r, c.saturating_sub(1)),
+            let (dr, dc): (isize, isize) = match (arrow, enter, shift) {
+                (Some(d), ..) => d,
+                (None, true, false) => (1, 0),
+                (None, true, true) => (-1, 0),
+                (None, false, false) => (0, 1),
+                (None, false, true) => (0, -1),
             };
+            let next = (r.saturating_add_signed(dr), c.saturating_add_signed(dc));
             *s = crate::app::Selection::at(next.0, next.1);
             self.scroll_to_cursor = true;
             ctx.memory_mut(|m| m.surrender_focus(egui::Id::NULL));
@@ -829,6 +853,7 @@ impl App {
             Close(usize),
             SaveAllThenExit,
             Exit,
+            SaveDsv(usize, String),
         }
         let mut out = Out::Keep;
         egui::Modal::new(egui::Id::unique("prompt")).show(ctx, |ui| {
@@ -897,6 +922,18 @@ impl App {
                         }
                     });
                 }
+                PromptKind::SaveDsv { tab } => {
+                    if text_prompt(
+                        ui,
+                        "Save as DSV with which delimiter? Any text works: ; : ^ ~ or several characters. Use \\t or Tab for a tab.",
+                        ";",
+                    ) {
+                        match csv::parse_delimiter(&p.input) {
+                            Some(d) => out = Out::SaveDsv(*tab, d),
+                            None => p.focus = true,
+                        }
+                    }
+                }
                 PromptKind::ExitUnsaved => {
                     let n = self.tabs.iter().filter(|t| t.doc.dirty).count();
                     ui.label(format!("{n} file(s) have unsaved changes."));
@@ -921,6 +958,15 @@ impl App {
             Out::Keep => return,
             Out::Cancel => {}
             Out::Series(s) => self.fill_series(&s),
+            Out::SaveDsv(i, d) => {
+                self.prompt = None;
+                let old = std::mem::replace(&mut self.tabs[i].doc.dialect.delimiter, d);
+                if !self.save_tab_typed(i, true, Some("dsv")) && self.prompt.is_none() {
+                    // Cancelled: the table keeps its delimiter.
+                    self.tabs[i].doc.dialect.delimiter = old;
+                }
+                return;
+            }
             Out::GoTo(s) => self.go_to(&s),
             Out::SaveWith(i, path, pol) => {
                 self.prompt = None;

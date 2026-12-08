@@ -58,6 +58,13 @@ pub struct Editing {
     pub text: String,
     /// Focus the text field (and place the cursor at the end) on the next frame.
     pub focus: bool,
+    /// Arrow keys save the cell and move to the next one, as after typing
+    /// over a cell or a double-click. Off after F2 or a click in the editor:
+    /// arrows then move the text cursor. F2 switches between the two.
+    pub arrows_move: bool,
+    /// The mouse has been up since the editor opened, so a click in it is
+    /// a new click.
+    pub armed: bool,
 }
 
 pub struct FindState {
@@ -85,7 +92,20 @@ pub enum PromptKind {
         tab: usize,
     },
     ExitUnsaved,
+    /// Saving as .dsv: which delimiter?
+    SaveDsv {
+        tab: usize,
+    },
 }
+
+/// The file types Save As offers, by name and extensions.
+const SAVE_TYPES: &[(&str, &[&str])] = &[
+    ("CSV, comma-separated", &["csv"]),
+    ("TSV, tab-separated", &["tsv", "tab"]),
+    ("PSV, pipe-separated", &["psv"]),
+    ("DSV, any delimiter", &["dsv"]),
+    ("Text", &["txt", "dat"]),
+];
 
 pub struct Prompt {
     pub kind: PromptKind,
@@ -138,6 +158,10 @@ pub struct App {
     pub update_notice_dismiss: bool,
     /// What the open table context menu is for.
     pub grid_menu: Option<crate::grid::GridMenu>,
+    /// What this app last put on the clipboard, as text and as cells. When
+    /// the clipboard still holds that text, pasting uses the cells as they
+    /// were, so a column of "Smith, John" isn't split at its commas.
+    pub clip: Option<(String, ops::Rows)>,
 }
 
 impl App {
@@ -168,6 +192,7 @@ impl App {
             update_notice_closed: false,
             update_notice_dismiss: true,
             grid_menu: None,
+            clip: None,
         };
         for f in files {
             app.open_path(&f);
@@ -276,7 +301,11 @@ impl App {
 
     fn open_dialog(&mut self) {
         let files = rfd::FileDialog::new()
-            .add_filter("Delimited files", &["csv", "tsv", "txt", "tab", "psv", "dat"])
+            .add_filter("Delimited files", &["csv", "tsv", "tab", "psv", "dsv", "txt", "dat"])
+            .add_filter("CSV, comma-separated", &["csv"])
+            .add_filter("TSV, tab-separated", &["tsv", "tab"])
+            .add_filter("PSV, pipe-separated", &["psv"])
+            .add_filter("DSV, any delimiter", &["dsv"])
             .add_filter("All files", &["*"])
             .pick_files();
         for f in files.unwrap_or_default() {
@@ -286,22 +315,64 @@ impl App {
 
     /// Saves tab `i`, asking for a path when it has none (or `save_as`).
     pub fn save_tab(&mut self, i: usize, save_as: bool) -> bool {
+        self.save_tab_typed(i, save_as, None)
+    }
+
+    /// Like [`Self::save_tab`], with the dialog set to file type `ext`
+    /// (csv, tsv, psv, dsv). A name ending in .csv, .tsv or .psv sets the
+    /// delimiter to match.
+    pub fn save_tab_typed(&mut self, i: usize, save_as: bool, ext: Option<&str>) -> bool {
         let path = match (&self.tabs[i].doc.path, save_as) {
             (Some(p), false) => p.clone(),
             _ => {
-                let name = self.tabs[i].doc.title();
-                let name = if name == "Untitled" {
-                    "Untitled.csv".to_string()
-                } else {
-                    name
-                };
-                match rfd::FileDialog::new().set_file_name(name).save_file() {
+                let doc = &self.tabs[i].doc;
+                let ext = ext.map_or_else(
+                    || {
+                        doc.path
+                            .as_deref()
+                            .and_then(|p| p.extension())
+                            .map_or("csv".to_string(), |e| e.to_string_lossy().to_string())
+                    },
+                    str::to_string,
+                );
+                let stem = doc
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.file_stem())
+                    .map_or_else(|| "Untitled".to_string(), |s| s.to_string_lossy().to_string());
+                let mut dialog = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}"));
+                if let Some(dir) = doc.path.as_deref().and_then(Path::parent) {
+                    dialog = dialog.set_directory(dir);
+                }
+                for (name, exts) in SAVE_TYPES {
+                    if exts.contains(&ext.to_ascii_lowercase().as_str()) {
+                        dialog = dialog.add_filter(*name, exts);
+                    }
+                }
+                for (name, exts) in SAVE_TYPES {
+                    if !exts.contains(&ext.to_ascii_lowercase().as_str()) {
+                        dialog = dialog.add_filter(*name, exts);
+                    }
+                }
+                match dialog.add_filter("All files", &["*"]).save_file() {
                     Some(p) => p,
                     None => return false,
                 }
             }
         };
+        if save_as && let Some(d) = crate::csv::Dialect::delimiter_for_path(&path) {
+            self.tabs[i].doc.dialect.delimiter = d.to_string();
+        }
         self.save_tab_to(i, &path, NewlinePolicy::Refuse)
+    }
+
+    /// Save As for .dsv: asks for the delimiter first.
+    pub fn save_as_dsv(&mut self, i: usize) {
+        self.prompt = Some(Prompt {
+            kind: PromptKind::SaveDsv { tab: i },
+            input: self.tabs[i].doc.dialect.delimiter_label(),
+            focus: true,
+        });
     }
 
     pub fn save_tab_to(&mut self, i: usize, path: &Path, newlines: NewlinePolicy) -> bool {
@@ -405,7 +476,10 @@ impl App {
     }
 
     pub fn paste_text(&mut self, text: &str) {
-        let data = ops::parse_clipboard(text);
+        let data = match &self.clip {
+            Some((t, rows)) if t == text => rows.clone(),
+            _ => ops::parse_clipboard(text),
+        };
         if data.is_empty() {
             return;
         }
@@ -441,8 +515,9 @@ impl App {
             Cmd::CopyHtml => ops::to_html(&rows),
             _ => ops::to_tsv(&rows),
         };
-        ctx.copy_text(text);
+        ctx.copy_text(text.clone());
         let n = rows.iter().map(Vec::len).sum::<usize>();
+        self.clip = Some((text, rows));
         self.status = format!("Copied {n} cell(s)");
     }
 
@@ -586,6 +661,15 @@ impl App {
             Cmd::SaveFileAs => {
                 self.save_tab(self.active, true);
             }
+            Cmd::SaveAsCsv | Cmd::SaveAsTsv | Cmd::SaveAsPsv => {
+                let ext = match cmd {
+                    Cmd::SaveAsCsv => "csv",
+                    Cmd::SaveAsTsv => "tsv",
+                    _ => "psv",
+                };
+                self.save_tab_typed(self.active, true, Some(ext));
+            }
+            Cmd::SaveAsDsv => self.save_as_dsv(self.active),
             Cmd::SaveAll => {
                 for i in 0..self.tabs.len() {
                     if self.tabs[i].doc.dirty && !self.save_tab(i, false) {
@@ -634,7 +718,9 @@ impl App {
                 self.copy(ctx, Cmd::Copy);
                 self.map_selection(|_| String::new());
             }
-            Cmd::Paste => self.status = "Use Ctrl+V to paste from the clipboard.".into(),
+            // Asks the window for the clipboard; it arrives as a paste
+            // event next frame, the same as Ctrl+V.
+            Cmd::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Cmd::EditCell => self.start_edit(None),
             Cmd::ClearCells => self.map_selection(|_| String::new()),
 
@@ -821,7 +907,15 @@ impl App {
             Cmd::FindPrevious => self.find_step(false),
             Cmd::ReplaceAll => self.replace_all(),
 
-            Cmd::SetHeaderRowsToSelected => self.tab_mut().doc.header_rows = sel.cursor.0 + 1,
+            Cmd::SetHeaderRowsToSelected => self.tab_mut().doc.header_rows = *sel.rows().end() + 1,
+            // Every row from the top through the selection becomes a header
+            // row and stays in view while scrolling.
+            Cmd::FreezeRowsAsHeader => {
+                let n = *sel.rows().end() + 1;
+                self.tab_mut().doc.header_rows = n;
+                self.settings.freeze_header = true;
+                self.status = format!("Froze {n} row(s) as header");
+            }
             Cmd::RemoveHeaderRows => self.tab_mut().doc.header_rows = 0,
             Cmd::ToggleFreezeHeader => self.settings.freeze_header ^= true,
             Cmd::ToggleColumnLetters => self.settings.columns_as_letters ^= true,
@@ -962,12 +1056,15 @@ impl App {
             return;
         }
         let (r, c) = self.tab().sel.cursor;
+        let arrows_move = initial.is_some();
         let text = initial.unwrap_or_else(|| self.tab().doc.cell(r, c).to_string());
         self.editing = Some(Editing {
             r,
             c,
             text,
             focus: true,
+            arrows_move,
+            armed: false,
         });
     }
 
@@ -1103,5 +1200,52 @@ pub fn reveal(path: &Path) {
     #[cfg(not(any(windows, target_os = "macos")))]
     if let Some(dir) = path.parent() {
         let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_a_whole_column_and_pastes_it_into_another() {
+        let mut app = App::new(Vec::new());
+        let cells = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        app.tab_mut().doc.rows = vec![
+            cells(&["name", "id", "x"]),
+            cells(&["Smith, John", "1", ""]),
+            cells(&["Doe\tJane", "2", ""]),
+        ];
+        let ctx = egui::Context::default();
+        app.tab_mut().sel = Selection {
+            anchor: (0, 0),
+            cursor: (2, 0),
+        };
+        app.copy(&ctx, Cmd::Copy);
+        let text = app.clip.as_ref().unwrap().0.clone();
+        app.tab_mut().sel = Selection {
+            anchor: (0, 2),
+            cursor: (2, 2),
+        };
+        app.paste_text(&text);
+        let col: Vec<_> = app.tab().doc.rows.iter().map(|r| r[2].clone()).collect();
+        assert_eq!(col, ["name", "Smith, John", "Doe\tJane"]);
+    }
+
+    #[test]
+    fn freezes_the_rows_through_the_selection_as_header() {
+        let mut app = App::new(Vec::new());
+        app.tab_mut().doc.rows = (0..10).map(|i| vec![i.to_string()]).collect();
+        app.settings.freeze_header = false;
+        // Selected upwards from row 3 to row 2: rows 0..=2 become headers.
+        app.tab_mut().sel = Selection {
+            anchor: (2, 0),
+            cursor: (1, 0),
+        };
+        app.run(&egui::Context::default(), Cmd::FreezeRowsAsHeader);
+        assert_eq!(app.tab().doc.header_rows, 3);
+        assert!(app.settings.freeze_header);
+        app.run(&egui::Context::default(), Cmd::RemoveHeaderRows);
+        assert_eq!(app.tab().doc.header_rows, 0);
     }
 }

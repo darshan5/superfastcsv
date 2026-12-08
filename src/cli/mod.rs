@@ -210,7 +210,10 @@ Example: set data.csv --column status --value done --where \"id=42\"",
         summary: "rewrite with another delimiter, quoting standard, encoding or line ending",
         usage: "convert FILE [--out OUT | --in-place] [--out-delimiter D] [--out-standard S] [--out-encoding E]
           [--line-ending lf|crlf]",
-        details: "",
+        details: "An --out name ending in .csv, .tsv or .psv sets the delimiter (comma, tab, pipe) unless
+--out-delimiter is given; for .dsv pass --out-delimiter (any text, e.g. ';' or '^').
+  convert data.csv --out data.tsv
+  convert data.csv --out data.dsv --out-delimiter '^'",
         run: edit::convert,
     },
 ];
@@ -486,6 +489,9 @@ fn serialize(o: &Opts, l: &Loaded, rows: &[Vec<String>], dialect: Option<&Dialec
     let mut d = dialect.unwrap_or(&l.dialect).clone();
     if let Some(x) = &o.out_delimiter {
         d.delimiter = x.clone();
+    } else if let Some(x) = o.out.as_deref().and_then(Dialect::delimiter_for_path) {
+        // --out data.tsv writes tabs, .psv pipes, .csv commas.
+        d.delimiter = x.to_string();
     }
     if let Some(s) = o.out_standard {
         d.standard = s;

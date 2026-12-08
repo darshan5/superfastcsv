@@ -51,6 +51,7 @@ impl App {
         let letters = self.settings.columns_as_letters;
         let shade = self.settings.shade_alternate_rows;
         let freeze = self.settings.freeze_header;
+        let header_rows = self.tab().doc.header_rows;
         let dark = ui.visuals().dark_mode;
         let editing_cell = self.editing.as_ref().map(|e| (e.r, e.c));
 
@@ -420,8 +421,10 @@ impl App {
                         };
                         match *grid_menu {
                             Some(GridMenu::Column) => {
+                                item(ui, "Cut", Cmd::Cut, &mut menu_cmd);
                                 item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
                                 item(ui, "Copy with Header", Cmd::CopyWithHeader, &mut menu_cmd);
+                                item(ui, "Paste", Cmd::Paste, &mut menu_cmd);
                                 item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
                                 item(ui, "Delete Column(s)", Cmd::RemoveCols, &mut menu_cmd);
                                 ui.separator();
@@ -434,7 +437,9 @@ impl App {
                                 item(ui, "Sort Descending", Cmd::SortColDesc, &mut menu_cmd);
                             }
                             Some(GridMenu::Row) => {
+                                item(ui, "Cut", Cmd::Cut, &mut menu_cmd);
                                 item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
+                                item(ui, "Paste", Cmd::Paste, &mut menu_cmd);
                                 item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
                                 item(ui, "Delete Row(s)", Cmd::RemoveRows, &mut menu_cmd);
                                 ui.separator();
@@ -443,10 +448,22 @@ impl App {
                                 item(ui, "Duplicate Row(s)", Cmd::DuplicateRows, &mut menu_cmd);
                                 ui.separator();
                                 item(ui, "Search in Row…", Cmd::Find, &mut menu_cmd);
+                                ui.separator();
+                                let n = *sel.rows().end() + 1;
+                                let label = if n == 1 {
+                                    "Freeze Top Row as Header".to_string()
+                                } else {
+                                    format!("Freeze Top {n} Rows as Header")
+                                };
+                                item(ui, &label, Cmd::FreezeRowsAsHeader, &mut menu_cmd);
+                                if header_rows > 0 {
+                                    item(ui, "Remove Header Rows", Cmd::RemoveHeaderRows, &mut menu_cmd);
+                                }
                             }
                             Some(GridMenu::Cells) => {
                                 item(ui, "Cut", Cmd::Cut, &mut menu_cmd);
                                 item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
+                                item(ui, "Paste", Cmd::Paste, &mut menu_cmd);
                                 item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
                                 ui.separator();
                                 item(ui, "Edit Cell", Cmd::EditCell, &mut menu_cmd);
@@ -554,18 +571,35 @@ impl App {
                     && e.c < n_cols
                     && e.r < n_rows
                 {
-                    let rect = Rect::from_min_max(
-                        pos2(sx(e.c), sy(e.r)),
-                        pos2(sx(e.c + 1).max(sx(e.c) + 160.0), sy(e.r) + row_h),
-                    );
+                    // Exactly the cell: the text scrolls inside it rather
+                    // than spilling over the neighbours.
+                    let rect = Rect::from_min_max(pos2(sx(e.c), sy(e.r)), pos2(sx(e.c + 1), sy(e.r) + row_h));
                     let id = ui.scope_id().with("cell_editor");
                     let te = egui::TextEdit::singleline(&mut e.text)
                         .id(id)
                         .font(font.clone())
                         .frame(egui::Frame::NONE)
-                        .margin(vec2(4.0, 2.0));
+                        .margin(vec2(5.0, 0.0))
+                        .desired_width(rect.width() - 10.0)
+                        .min_size(rect.size())
+                        .align(egui::Align2::LEFT_CENTER);
                     painter.rect_filled(rect, 0.0, colors.editor_bg);
-                    let r = ui.put(rect, te);
+                    let r = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            ui.set_clip_rect(rect.intersect(screen));
+                            ui.put(rect, te)
+                        })
+                        .inner;
+                    // Clicking into the text means editing it: arrows now
+                    // move the text cursor.
+                    // The release of the double-click that opened the
+                    // editor doesn't count.
+                    if r.clicked() && e.armed {
+                        e.arrows_move = false;
+                    }
+                    if !ui.input(|i| i.pointer.any_down()) {
+                        e.armed = true;
+                    }
                     if e.focus {
                         r.request_focus();
                         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
@@ -603,7 +637,11 @@ impl App {
             self.sort_column(c, desc);
         }
         if start_edit {
+            // A double-click edits like typing: arrows save and move.
             self.start_edit(None);
+            if let Some(e) = &mut self.editing {
+                e.arrows_move = true;
+            }
         }
     }
 

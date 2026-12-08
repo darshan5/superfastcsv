@@ -268,3 +268,30 @@ fn ranges_and_columns() {
     assert!(resolve_col(&rows, 1, "0").is_err());
     assert!(resolve_col(&rows, 1, "missing").unwrap_err().contains("Id, full name"));
 }
+
+#[test]
+fn convert_picks_the_delimiter_from_the_file_type() {
+    let p = temp_file("a.csv", b"a,b\n1,\"x|y\"\n");
+    let to = |name: &str, extra: &[&str]| {
+        let out = p.with_file_name(name);
+        let mut args = vec!["--out".to_string(), out.display().to_string()];
+        args.extend(extra.iter().map(|s| s.to_string()));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert_eq!(cmd("convert", &p, &args), Ok(0));
+        read(&out)
+    };
+    assert_eq!(to("b.tsv", &[]), "a\tb\n1\tx|y\n");
+    assert_eq!(to("b.psv", &[]), "a|b\n1|\"x|y\"\n");
+    assert_eq!(to("b.dsv", &["--out-delimiter", "^"]), "a^b\n1^x|y\n");
+    // A .dsv opens with its delimiter detected.
+    let back = p.with_file_name("b.dsv");
+    assert_eq!(
+        cmd(
+            "convert",
+            &back,
+            &["--out", &p.with_file_name("c.csv").display().to_string()]
+        ),
+        Ok(0)
+    );
+    assert_eq!(read(&p.with_file_name("c.csv")), "a,b\n1,x|y\n");
+}

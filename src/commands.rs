@@ -15,6 +15,10 @@ pub enum Cmd {
     AddFileFolder,
     SaveFile,
     SaveFileAs,
+    SaveAsCsv,
+    SaveAsTsv,
+    SaveAsPsv,
+    SaveAsDsv,
     SaveAll,
     ReloadFile,
     CloseFile,
@@ -80,6 +84,7 @@ pub enum Cmd {
     ReplaceAll,
     // View
     SetHeaderRowsToSelected,
+    FreezeRowsAsHeader,
     RemoveHeaderRows,
     ToggleFreezeHeader,
     ToggleColumnLetters,
@@ -192,6 +197,10 @@ commands! {
     AddFileFolder, "Add File's Folder to Folder View", "File", "";
     SaveFile, "Save File", "File", "Ctrl+S";
     SaveFileAs, "Save File As", "File", "Ctrl+Alt+S";
+    SaveAsCsv, "CSV, Comma-Separated (.csv)…", "File/Save As Type", "";
+    SaveAsTsv, "TSV, Tab-Separated (.tsv)…", "File/Save As Type", "";
+    SaveAsPsv, "PSV, Pipe-Separated (.psv)…", "File/Save As Type", "";
+    SaveAsDsv, "DSV, Any Delimiter (.dsv)…", "File/Save As Type", "";
     SaveAll, "Save All Files", "File", "Ctrl+Shift+S";
     ReloadFile, "Reload File", "File/Reload", "";
     CloseFile, "Close File", "File", "Ctrl+W";
@@ -257,6 +266,7 @@ commands! {
     ReplaceAll, "Replace All Matches", "Find", "Ctrl+Alt+Enter";
 
     SetHeaderRowsToSelected, "Set Header Rows to Selected Row", "View/Headers", "";
+    FreezeRowsAsHeader, "Freeze Rows Through Selection as Header", "View/Headers", "";
     RemoveHeaderRows, "Remove Header Rows", "View/Headers", "";
     ToggleFreezeHeader, "Toggle Freeze Header Rows", "View/Headers", "";
     ToggleColumnLetters, "Toggle Represent Columns as Letters", "View", "";

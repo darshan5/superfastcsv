@@ -27,7 +27,7 @@ cargo test
 
 ## Features
 
-- **Reading and writing**: any delimiter, including multi-character and Unicode ones, detected automatically. Six parsing standards: RFC 4180, All Quotes, Sparse Quotes, Delimiter Only, backslash escapes, and ASCII Separated Values. UTF-8/16 with BOM detection and legacy code pages. Line endings are kept. Saving is safe (temporary file, then rename). Any parameter can be changed and the file reloaded from the **File Metadata** pane.
+- **Reading and writing**: any delimiter, including multi-character and Unicode ones, detected automatically. Opens and saves `.csv` (comma), `.tsv` (tab), `.psv` (pipe) and `.dsv` (any delimiter): **Save As** sets the delimiter from the extension you pick, and **File → Save As Type → DSV** asks which delimiter to use. Six parsing standards: RFC 4180, All Quotes, Sparse Quotes, Delimiter Only, backslash escapes, and ASCII Separated Values. UTF-8/16 with BOM detection and legacy code pages. Line endings are kept. Saving is safe (temporary file, then rename). Any parameter can be changed and the file reloaded from the **File Metadata** pane.
 - **Large files**: only the visible cells are drawn. A 1M-row, 51 MB file opens and shows its first screen in about 1.2 s. Files above a size you set open read-only.
 - **Editing**: type over a cell (or a whole selection), F2 to edit in place, a multi-line editor pane, and unlimited undo and redo.
 - **Table operations**: insert, remove, move and duplicate rows and columns (or drag a selected column's label to move it); transpose; number-aware natural sort (double-click a column label); remove duplicate or empty rows; 8 case conversions; trim; fill with a series or UUIDs.
@@ -72,7 +72,8 @@ superfastcsv-cli create new.csv --header "id,name,status"
 # Transform (to stdout or --out; --in-place to change the file)
 superfastcsv-cli sort data.csv --column price --desc --out sorted.csv
 superfastcsv-cli dedupe data.csv --columns email --in-place
-superfastcsv-cli convert data.csv --out data.tsv --out-delimiter tab --out-encoding UTF-8
+superfastcsv-cli convert data.csv --out data.tsv --out-encoding UTF-8   # .tsv/.psv/.csv set the delimiter
+superfastcsv-cli convert data.csv --out data.dsv --out-delimiter '^'
 ```
 
 - **Columns** are named by header (case-insensitive), by number from 1, or by letter.

@@ -1,6 +1,6 @@
 //! Guesses a file's delimiter from a sample of its text.
 
-const CANDIDATES: [&str; 5] = [",", "\t", ";", "|", ":"];
+const CANDIDATES: [&str; 7] = [",", "\t", ";", "|", ":", "^", "~"];
 
 /// The candidate delimiter that splits the first lines into the most
 /// consistent number of fields (more than one). Quoted text is skipped, so
@@ -54,6 +54,8 @@ mod tests {
         assert_eq!(detect_delimiter("a\tb\tc\n1\t2,5\t3\n"), "\t");
         assert_eq!(detect_delimiter("name;price\n\"x,y\";1,5\n"), ";");
         assert_eq!(detect_delimiter("a|b\nc|d\n"), "|");
+        assert_eq!(detect_delimiter("a^b^c\n1^2^3\n"), "^");
+        assert_eq!(detect_delimiter("a~b\n1~2\n"), "~");
         assert_eq!(detect_delimiter("single column\nvalues\n"), ",");
     }
 }

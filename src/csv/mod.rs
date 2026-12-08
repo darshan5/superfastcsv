@@ -152,11 +152,24 @@ impl Dialect {
         match ext.as_str() {
             "tsv" | "tab" => d.delimiter = "\t".into(),
             "psv" => d.delimiter = "|".into(),
-            "dsv" => d.delimiter = ";".into(),
+            // "dsv" (any delimiter) stays "," so opening detects it.
             "asv" | "usv" => d.standard = Standard::Ascii,
             _ => {}
         }
         d
+    }
+
+    /// The delimiter a file type implies when saving under that name:
+    /// `.csv` comma, `.tsv`/`.tab` tab, `.psv` pipe. Other types (`.dsv`,
+    /// `.txt`, ...) keep whatever delimiter the table has.
+    pub fn delimiter_for_path(path: &std::path::Path) -> Option<&'static str> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "csv" => Some(","),
+            "tsv" | "tab" => Some("\t"),
+            "psv" => Some("|"),
+            _ => None,
+        }
     }
 
     /// The delimiter as shown to people (`\t` for tab).
