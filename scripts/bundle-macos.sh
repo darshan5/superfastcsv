@@ -15,8 +15,22 @@ ICNS="assets/macos/AppIcon.icns"
 
 cargo build --release --target "$TARGET"
 
-# The icon is kept in the repo once it exists (no artwork yet: the bundle
-# then uses the generic app icon).
+# The icon is generated once (scripts/make-icon.py) and kept in the repo;
+# rebuild it if missing.
+if [ ! -f "$ICNS" ]; then
+    TMP="$(mktemp -d)"
+    python3 scripts/make-icon.py "$TMP/icon.png"
+    SET="$TMP/AppIcon.iconset"
+    mkdir "$SET"
+    for s in 16 32 128 256 512; do
+        sips -z $s $s "$TMP/icon.png" --out "$SET/icon_${s}x${s}.png" >/dev/null
+        d=$((s * 2))
+        sips -z $d $d "$TMP/icon.png" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    mkdir -p "$(dirname "$ICNS")"
+    iconutil -c icns "$SET" -o "$ICNS"
+    rm -rf "$TMP"
+fi
 
 APP="target/$TARGET/release/$NAME.app"
 rm -rf "$APP"
@@ -24,7 +38,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "target/$TARGET/release/$NAME" "$APP/Contents/MacOS/$NAME"
 # The headless CLI travels inside the bundle.
 cp "target/$TARGET/release/$NAME-cli" "$APP/Contents/MacOS/$NAME-cli"
-if [ -f "$ICNS" ]; then cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"; fi
+cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

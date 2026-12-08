@@ -60,7 +60,8 @@ fn main() -> eframe::Result {
         .with_title(ui::APP_NAME)
         .with_inner_size([1200.0, 780.0])
         .with_min_inner_size([480.0, 320.0])
-        .with_drag_and_drop(true);
+        .with_drag_and_drop(true)
+        .with_icon(app_icon());
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -73,4 +74,11 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::App::new(files)))
         }),
     )
+}
+
+/// The window and taskbar icon: the same artwork as the .app and .exe
+/// icons (scripts/make-icon.py).
+fn app_icon() -> egui::IconData {
+    let png = include_bytes!("../assets/icon-256.png");
+    eframe::icon_data::from_png_bytes(png).unwrap_or_default()
 }

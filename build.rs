@@ -1,5 +1,5 @@
-//! On Windows, embeds the version details shown in Explorer (and the icon at
-//! `assets/windows/app.ico` once there is one).
+//! On Windows, embeds the icon (`assets/windows/app.ico`, drawn by
+//! scripts/make-icon.py) and the version details shown in Explorer.
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
