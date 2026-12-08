@@ -475,6 +475,25 @@ impl App {
         out
     }
 
+    /// The cell a fill starts from and the opposite corner it runs to: the
+    /// cell the selection was started from, unless that one is empty and
+    /// the outlined cell (its other end) passes `ok`.
+    fn fill_source(&self, ok: impl Fn(&str) -> bool) -> ((usize, usize), (usize, usize)) {
+        let t = self.tab();
+        let (mut a, c) = (t.sel.anchor, t.sel.cursor);
+        // A whole column selected from its label starts on the header:
+        // fill the data below it instead.
+        let h = t.doc.header_rows;
+        if a.0 < h && c.0 >= h {
+            a.0 = h;
+        }
+        if t.doc.cell(a.0, a.1).is_empty() && ok(t.doc.cell(c.0, c.1)) {
+            (c, a)
+        } else {
+            (a, c)
+        }
+    }
+
     pub fn paste_text(&mut self, text: &str) {
         let data = match &self.clip {
             Some((t, rows)) if t == text => rows.clone(),
@@ -805,6 +824,36 @@ impl App {
                         }
                     }
                 });
+            }
+            // The cell the selection started from (or, if that one is empty,
+            // the outlined cell) fills every other selected cell.
+            Cmd::FillSelected => {
+                let (from, to) = self.fill_source(|v| !v.is_empty());
+                let v = self.tab().doc.cell(from.0, from.1).to_string();
+                let changes: Vec<_> = ops::cells_from(from, to)
+                    .into_iter()
+                    .skip(1)
+                    .map(|(r, c)| (r, c, v.clone()))
+                    .collect();
+                self.status = format!("Filled {} cell(s)", changes.len());
+                self.set_cells(changes);
+            }
+            // Counts up by one from the starting cell's whole number.
+            Cmd::FillNumberSeries => {
+                let (from, to) = self.fill_source(|v| ops::whole_number(v).is_some());
+                match ops::whole_number(self.tab().doc.cell(from.0, from.1)) {
+                    Some(n) => {
+                        let changes: Vec<_> = ops::cells_from(from, to)
+                            .into_iter()
+                            .zip(n..)
+                            .skip(1)
+                            .map(|((r, c), v)| (r, c, v.to_string()))
+                            .collect();
+                        self.status = format!("Filled {} cell(s) counting from {n}", changes.len());
+                        self.set_cells(changes);
+                    }
+                    None => self.status = "Fill Series needs a whole number in the first selected cell.".into(),
+                }
             }
             Cmd::CopyMainCellToSelection => {
                 let v = self.tab().doc.cell(sel.cursor.0, sel.cursor.1).to_string();
@@ -1247,5 +1296,36 @@ mod tests {
         assert!(app.settings.freeze_header);
         app.run(&egui::Context::default(), Cmd::RemoveHeaderRows);
         assert_eq!(app.tab().doc.header_rows, 0);
+    }
+
+    #[test]
+    fn fills_selected_cells_and_number_series() {
+        let mut app = App::new(Vec::new());
+        app.tab_mut().doc.header_rows = 1;
+        app.tab_mut().doc.rows = vec![vec!["n".into()], vec!["7".into()], vec![], vec![], vec![]];
+        let ctx = egui::Context::default();
+        // Started on 7 and dragged down: 7, 8, 9, 10.
+        app.tab_mut().sel = Selection {
+            anchor: (1, 0),
+            cursor: (4, 0),
+        };
+        app.run(&ctx, Cmd::FillNumberSeries);
+        let col = |app: &App| app.tab().doc.rows.iter().map(|r| r[0].clone()).collect::<Vec<_>>();
+        assert_eq!(col(&app), ["n", "7", "8", "9", "10"]);
+        // The whole column (from its label) skips the header.
+        app.tab_mut().sel = Selection {
+            anchor: (0, 0),
+            cursor: (4, 0),
+        };
+        app.run(&ctx, Cmd::FillSelected);
+        assert_eq!(col(&app), ["n", "7", "7", "7", "7"]);
+        // Not a whole number: nothing changes.
+        app.tab_mut().doc.rows[1][0] = "x1".into();
+        app.tab_mut().sel = Selection {
+            anchor: (1, 0),
+            cursor: (2, 0),
+        };
+        app.run(&ctx, Cmd::FillNumberSeries);
+        assert_eq!(col(&app), ["n", "x1", "7", "7", "7"]);
     }
 }

@@ -72,6 +72,8 @@ pub enum Cmd {
     FillSeries,
     FillUuid,
     CopyMainCellToSelection,
+    FillSelected,
+    FillNumberSeries,
     // Select
     SelectRows,
     SelectCols,
@@ -253,7 +255,9 @@ commands! {
     Acronym, "Convert to Acronym", "Data/Case", "";
     TrimCells, "Trim Selected Cell(s)", "Data", "";
     FillSeries, "Fill Selected Cells with Series", "Data/Multi-cell", "Ctrl+Alt+N";
-    FillUuid, "Fill Selected Cells with UUID/GUID", "Data", "";
+    FillSelected, "Fill Selected", "Data/Fill", "";
+    FillNumberSeries, "Fill Series", "Data/Fill", "";
+    FillUuid, "Fill with UUID/GUID", "Data/Fill", "";
 
     SelectRows, "Select Entire Row(s)", "Selection", "Ctrl+Shift+R";
     SelectCols, "Select Entire Column(s)", "Selection", "Ctrl+Shift+C";

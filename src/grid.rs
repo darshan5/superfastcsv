@@ -426,6 +426,11 @@ impl App {
                                 item(ui, "Copy with Header", Cmd::CopyWithHeader, &mut menu_cmd);
                                 item(ui, "Paste", Cmd::Paste, &mut menu_cmd);
                                 item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
+                                ui.menu_button("Fill", |ui| {
+                                    item(ui, "Fill Selected", Cmd::FillSelected, &mut menu_cmd);
+                                    item(ui, "Fill Series", Cmd::FillNumberSeries, &mut menu_cmd);
+                                    item(ui, "Fill with UUID/GUID", Cmd::FillUuid, &mut menu_cmd);
+                                });
                                 item(ui, "Delete Column(s)", Cmd::RemoveCols, &mut menu_cmd);
                                 ui.separator();
                                 item(ui, "Insert Column Before", Cmd::InsertColsBefore, &mut menu_cmd);
@@ -465,6 +470,11 @@ impl App {
                                 item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
                                 item(ui, "Paste", Cmd::Paste, &mut menu_cmd);
                                 item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
+                                ui.menu_button("Fill", |ui| {
+                                    item(ui, "Fill Selected", Cmd::FillSelected, &mut menu_cmd);
+                                    item(ui, "Fill Series", Cmd::FillNumberSeries, &mut menu_cmd);
+                                    item(ui, "Fill with UUID/GUID", Cmd::FillUuid, &mut menu_cmd);
+                                });
                                 ui.separator();
                                 item(ui, "Edit Cell", Cmd::EditCell, &mut menu_cmd);
                             }

@@ -528,6 +528,30 @@ fn parts_decimals(spec: &str) -> usize {
 }
 
 /// A random (version 4) UUID.
+/// The cells of the rectangle between `from` and `to`, starting at `from`
+/// and moving toward `to`: down (or up) each column in turn when it spans
+/// several rows, otherwise along the row.
+pub fn cells_from(from: (usize, usize), to: (usize, usize)) -> Vec<(usize, usize)> {
+    let span = |a: usize, b: usize| -> Vec<usize> {
+        if a <= b {
+            (a..=b).collect()
+        } else {
+            (b..=a).rev().collect()
+        }
+    };
+    let (rows, cols) = (span(from.0, to.0), span(from.1, to.1));
+    if rows.len() > 1 {
+        cols.iter().flat_map(|&c| rows.iter().map(move |&r| (r, c))).collect()
+    } else {
+        rows.iter().flat_map(|&r| cols.iter().map(move |&c| (r, c))).collect()
+    }
+}
+
+/// A whole number, as Fill Series counts from ("7", " -3 ", "+2").
+pub fn whole_number(s: &str) -> Option<i64> {
+    s.trim().parse().ok()
+}
+
 pub fn uuid_v4() -> String {
     let mut b = [0u8; 16];
     let _ = getrandom::fill(&mut b);
@@ -639,6 +663,19 @@ pub fn column_letters(mut c: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fill_order_starts_at_the_first_cell() {
+        use super::cells_from;
+        assert_eq!(cells_from((1, 0), (3, 0)), [(1, 0), (2, 0), (3, 0)]);
+        // Selected upwards: counts upwards from where it started.
+        assert_eq!(cells_from((3, 0), (1, 0)), [(3, 0), (2, 0), (1, 0)]);
+        assert_eq!(cells_from((0, 2), (0, 0)), [(0, 2), (0, 1), (0, 0)]);
+        // A block goes down each column in turn.
+        assert_eq!(cells_from((0, 0), (1, 1)), [(0, 0), (1, 0), (0, 1), (1, 1)]);
+        assert_eq!(super::whole_number(" -3 "), Some(-3));
+        assert_eq!(super::whole_number("1.5"), None);
+    }
+
     use super::*;
 
     fn rows(v: &[&[&str]]) -> Rows {
