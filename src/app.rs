@@ -136,6 +136,8 @@ pub struct App {
     /// "don't alert me again" box is ticked.
     pub update_notice_closed: bool,
     pub update_notice_dismiss: bool,
+    /// What the open table context menu is for.
+    pub grid_menu: Option<crate::grid::GridMenu>,
 }
 
 impl App {
@@ -165,6 +167,7 @@ impl App {
             frames: 0,
             update_notice_closed: false,
             update_notice_dismiss: true,
+            grid_menu: None,
         };
         for f in files {
             app.open_path(&f);
@@ -193,6 +196,10 @@ impl App {
     }
 
     pub fn open_path(&mut self, path: &Path) {
+        if path.is_dir() {
+            self.add_folder(path);
+            return;
+        }
         if let Some(i) = self.tabs.iter().position(|t| t.doc.path.as_deref() == Some(path)) {
             self.active = i;
             return;
@@ -227,6 +234,44 @@ impl App {
             }
             Err(e) => self.status = e,
         }
+    }
+
+    /// Adds a folder to the folder view and shows it.
+    pub fn add_folder(&mut self, dir: &Path) {
+        let s = dir.display().to_string();
+        if !self.settings.folders.contains(&s) {
+            self.settings.folders.push(s);
+        }
+        self.settings.show_folders = true;
+    }
+
+    /// Moves columns `c0..c0 + nc` to before column `gap`, with their
+    /// widths, and keeps them selected.
+    pub fn move_columns(&mut self, c0: usize, nc: usize, gap: usize) {
+        if nc == 0 || (gap >= c0 && gap <= c0 + nc) {
+            return;
+        }
+        let Some(Some(to)) = self.change(|r| ops::move_columns(r, c0, nc, gap)) else {
+            return;
+        };
+        let default_w = self.settings.default_column_width;
+        let tab = self.tab_mut();
+        let w = &mut tab.doc.col_widths;
+        let need = (c0 + nc).max(gap);
+        if w.len() < need {
+            w.resize(need, default_w);
+        }
+        if gap > c0 {
+            w[c0..gap].rotate_left(nc);
+        } else {
+            w[gap..c0 + nc].rotate_right(nc);
+        }
+        let rows = tab.sel.rows();
+        tab.sel = Selection {
+            anchor: (*rows.start(), to),
+            cursor: (*rows.end(), to + nc - 1),
+        };
+        self.status = format!("Moved {nc} column(s)");
     }
 
     fn open_dialog(&mut self) {
@@ -593,25 +638,26 @@ impl App {
             Cmd::EditCell => self.start_edit(None),
             Cmd::ClearCells => self.map_selection(|_| String::new()),
 
+            // Inserting keeps the selection on the same data: after an
+            // insert before it, the selection moves along with the data.
             Cmd::InsertRowsBefore => {
-                self.change(|r| ops::insert_rows(r, r0, nr));
+                if self.change(|r| ops::insert_rows(r, r0, nr)).is_some() {
+                    self.shift_selection(nr as isize, 0);
+                }
             }
             Cmd::InsertRowsAfter => {
                 self.change(|r| ops::insert_rows(r, r0 + nr, nr));
-                self.tab_mut().sel = Selection {
-                    anchor: (r0 + nr, sel.anchor.1),
-                    cursor: (r0 + 2 * nr - 1, sel.cursor.1),
-                };
             }
             Cmd::InsertColsBefore => {
-                self.change(|r| ops::insert_columns(r, c0, nc));
+                if self.change(|r| ops::insert_columns(r, c0, nc)).is_some() {
+                    self.shift_selection(0, nc as isize);
+                    self.shift_col_widths(c0, nc);
+                }
             }
             Cmd::InsertColsAfter => {
-                self.change(|r| ops::insert_columns(r, c0 + nc, nc));
-                self.tab_mut().sel = Selection {
-                    anchor: (sel.anchor.0, c0 + nc),
-                    cursor: (sel.cursor.0, c0 + 2 * nc - 1),
-                };
+                if self.change(|r| ops::insert_columns(r, c0 + nc, nc)).is_some() {
+                    self.shift_col_widths(c0 + nc, nc);
+                }
             }
             Cmd::MoveRowsUp if r0 > 0 => {
                 self.change(|r| {
@@ -782,6 +828,26 @@ impl App {
             Cmd::ToggleShadeRows => self.settings.shade_alternate_rows ^= true,
             Cmd::ToggleEditorPane => self.settings.show_editor_pane ^= true,
             Cmd::ToggleFileMetadata => self.settings.show_file_metadata ^= true,
+            Cmd::ToggleFolders => self.settings.show_folders ^= true,
+            Cmd::OpenFolder => {
+                if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                    self.add_folder(&d);
+                }
+            }
+            Cmd::AddFileFolder => {
+                if let Some(d) = self
+                    .tab()
+                    .doc
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(Path::to_path_buf)
+                {
+                    self.add_folder(&d);
+                } else {
+                    self.status = "Save the file first.".into();
+                }
+            }
             Cmd::ToggleTheme => self.settings.dark_theme ^= true,
             Cmd::ZoomIn => self.settings.text_size = (self.settings.text_size + 1.0).min(40.0),
             Cmd::ZoomOut => self.settings.text_size = (self.settings.text_size - 1.0).max(8.0),
@@ -843,6 +909,16 @@ impl App {
         }
         if !matches!(cmd, Cmd::CommandLauncher | Cmd::Find | Cmd::Replace) {
             self.scroll_to_cursor = true;
+        }
+    }
+
+    /// Inserting `n` columns at `at` moves the widths of the columns after
+    /// it along with them; the new columns get the default width.
+    fn shift_col_widths(&mut self, at: usize, n: usize) {
+        let default_w = self.settings.default_column_width;
+        let w = &mut self.tab_mut().doc.col_widths;
+        if w.len() > at {
+            w.splice(at..at, std::iter::repeat_n(default_w, n));
         }
     }
 

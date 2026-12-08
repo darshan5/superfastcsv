@@ -11,6 +11,8 @@ pub enum Cmd {
     NewFile,
     NewWindow,
     OpenFile,
+    OpenFolder,
+    AddFileFolder,
     SaveFile,
     SaveFileAs,
     SaveAll,
@@ -84,6 +86,7 @@ pub enum Cmd {
     ToggleShadeRows,
     ToggleEditorPane,
     ToggleFileMetadata,
+    ToggleFolders,
     ToggleTheme,
     ZoomIn,
     ZoomOut,
@@ -185,6 +188,8 @@ commands! {
     NewFile, "New File", "File", "Ctrl+N";
     NewWindow, "New Window", "File", "Ctrl+Shift+N";
     OpenFile, "Open File", "File", "Ctrl+O";
+    OpenFolder, "Open Folder…", "File", "Ctrl+K Ctrl+O";
+    AddFileFolder, "Add File's Folder to Folder View", "File", "";
     SaveFile, "Save File", "File", "Ctrl+S";
     SaveFileAs, "Save File As", "File", "Ctrl+Alt+S";
     SaveAll, "Save All Files", "File", "Ctrl+Shift+S";
@@ -258,6 +263,7 @@ commands! {
     ToggleShadeRows, "Toggle Shade Every Other Row", "View", "";
     ToggleEditorPane, "Toggle Show Editor Pane", "View", "Ctrl+K Ctrl+E";
     ToggleFileMetadata, "Toggle Show File Metadata", "View", "Ctrl+K Ctrl+D";
+    ToggleFolders, "Toggle Show Folder View", "View", "Ctrl+B";
     ToggleTheme, "Toggle Dark Theme", "View", "";
     ZoomIn, "Zoom In", "View/Zoom", "Ctrl+Plus|Ctrl+Equals";
     ZoomOut, "Zoom Out", "View/Zoom", "Ctrl+Minus";

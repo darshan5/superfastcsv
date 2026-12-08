@@ -281,6 +281,29 @@ pub fn remove_columns(rows: &mut Rows, from: usize, n: usize) {
     }
 }
 
+/// Moves columns `from..from + n` so they start before column `gap` (a
+/// position between columns, `0..=width`, counted before the move). Returns
+/// the block's new first column, or `None` when the move changes nothing.
+/// Rows shorter than the touched range are padded.
+pub fn move_columns(rows: &mut Rows, from: usize, n: usize, gap: usize) -> Option<usize> {
+    if n == 0 || (gap >= from && gap <= from + n) {
+        return None;
+    }
+    let to = if gap > from { gap - n } else { gap };
+    let need = (from + n).max(gap);
+    for row in rows.iter_mut() {
+        if row.len() < need {
+            row.resize(need, String::new());
+        }
+        if gap > from {
+            row[from..gap].rotate_left(n);
+        } else {
+            row[gap..from + n].rotate_right(n);
+        }
+    }
+    Some(to)
+}
+
 // ------------------------------------------------------------- cell text
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -620,6 +643,26 @@ mod tests {
 
     fn rows(v: &[&[&str]]) -> Rows {
         v.iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn moves_columns() {
+        let mut t = rows(&[&["a", "b", "c", "d"], &["1", "2"]]);
+        // B before D.
+        assert_eq!(move_columns(&mut t, 1, 1, 3), Some(2));
+        assert_eq!(t[0], ["a", "c", "b", "d"]);
+        assert_eq!(t[1], ["1", "", "2"]);
+        // C..B (two columns) to the front.
+        assert_eq!(move_columns(&mut t, 1, 2, 0), Some(0));
+        assert_eq!(t[0], ["c", "b", "a", "d"]);
+        // To the very end.
+        assert_eq!(move_columns(&mut t, 0, 1, 4), Some(3));
+        assert_eq!(t[0], ["b", "a", "d", "c"]);
+        // Dropping on itself or its own edges does nothing.
+        assert_eq!(move_columns(&mut t, 1, 2, 1), None);
+        assert_eq!(move_columns(&mut t, 1, 2, 2), None);
+        assert_eq!(move_columns(&mut t, 1, 2, 3), None);
+        assert_eq!(t[0], ["b", "a", "d", "c"]);
     }
 
     #[test]

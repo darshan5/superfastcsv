@@ -10,7 +10,7 @@
 // The shared modules also hold helpers only the app uses.
 #![allow(dead_code, unused_imports)]
 
-#[path = "../cli.rs"]
+#[path = "../cli/mod.rs"]
 mod cli;
 #[path = "../csv/mod.rs"]
 mod csv;

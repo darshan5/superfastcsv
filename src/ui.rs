@@ -51,6 +51,12 @@ impl App {
                 .max_size(520.0)
                 .show(ui, |ui| self.metadata_pane(ui));
         }
+        if self.settings.show_folders {
+            egui::Panel::left("folders")
+                .resizable(true)
+                .default_size(230.0)
+                .show(ui, |ui| self.folder_pane(ui));
+        }
         self.grid(ui);
 
         // The table has the keyboard unless a text field does.
@@ -83,6 +89,9 @@ impl App {
             } else {
                 egui::Visuals::light()
             });
+            // Scroll bars take their own space and are always drawn, rather
+            // than floating over the table only while hovered.
+            ctx.all_styles_mut(|s| s.spacing.scroll = egui::style::ScrollStyle::solid());
             self.applied_visuals = Some(want);
         }
     }
@@ -263,6 +272,7 @@ impl App {
             Cmd::ToggleShadeRows => s.shade_alternate_rows,
             Cmd::ToggleEditorPane => s.show_editor_pane,
             Cmd::ToggleFileMetadata => s.show_file_metadata,
+            Cmd::ToggleFolders => s.show_folders,
             Cmd::ToggleTheme => s.dark_theme,
             _ => return None,
         })
@@ -299,6 +309,19 @@ impl App {
 
     fn tab_bar(&mut self, ui: &mut Ui) {
         let mut close = None;
+        ui.horizontal(|ui| {
+            if folder_toggle(ui, self.settings.show_folders).clicked() {
+                self.settings.show_folders ^= true;
+            }
+            ui.separator();
+            self.tab_list(ui, &mut close);
+        });
+        if let Some(i) = close {
+            self.close_tab(i, false);
+        }
+    }
+
+    fn tab_list(&mut self, ui: &mut Ui, close: &mut Option<usize>) {
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (i, t) in self.tabs.iter().enumerate() {
@@ -313,18 +336,15 @@ impl App {
                         self.editing = None;
                     }
                     if r.middle_clicked() {
-                        close = Some(i);
+                        *close = Some(i);
                     }
                     if ui.small_button("×").clicked() {
-                        close = Some(i);
+                        *close = Some(i);
                     }
                     ui.separator();
                 }
             });
         });
-        if let Some(i) = close {
-            self.close_tab(i, false);
-        }
     }
 
     fn status_bar(&mut self, ui: &mut Ui) {
@@ -418,7 +438,7 @@ impl App {
                 ui.checkbox(&mut f.in_selection, "In selection");
                 ui.checkbox(&mut f.show_replace, "Replace");
                 ui.label(&f.message);
-                if ui.button("✕").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button("×").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     close = true;
                 }
             });
@@ -943,6 +963,46 @@ impl App {
         }
         self.prompt = None;
     }
+}
+
+/// The show/hide folder view button: a window outline whose left side bar
+/// is filled while the folder view is shown. Drawn rather than a glyph, as
+/// system fonts may lack an icon character.
+fn folder_toggle(ui: &mut Ui, shown: bool) -> egui::Response {
+    let size = egui::vec2(26.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let v = ui.style().interact_selectable(&resp, shown);
+    if resp.hovered() || shown {
+        ui.painter().rect_filled(rect, 4.0, v.weak_bg_fill);
+    }
+    let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(15.0, 12.0));
+    let stroke = egui::Stroke::new(1.3, v.fg_stroke.color);
+    ui.painter().rect_stroke(icon, 2.0, stroke, egui::StrokeKind::Inside);
+    let bar = egui::Rect::from_min_max(icon.min, egui::pos2(icon.min.x + 5.0, icon.max.y));
+    if shown {
+        ui.painter().rect_filled(
+            bar,
+            egui::CornerRadius {
+                nw: 2,
+                sw: 2,
+                ne: 0,
+                se: 0,
+            },
+            v.fg_stroke.color,
+        );
+    } else {
+        ui.painter().line_segment([bar.right_top(), bar.right_bottom()], stroke);
+    }
+    let tip = if shown {
+        "Hide folder view (Ctrl+B)"
+    } else {
+        "Show folder view (Ctrl+B)"
+    };
+    resp.on_hover_text(if cfg!(target_os = "macos") {
+        tip.replace("Ctrl+", "⌘")
+    } else {
+        tip.to_string()
+    })
 }
 
 fn fmt_bytes(n: u64) -> String {

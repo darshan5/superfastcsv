@@ -5,7 +5,16 @@
 use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use crate::app::{App, Selection};
+use crate::commands::Cmd;
 use crate::ops;
+
+/// What a right-click in the table was on, for its context menu.
+#[derive(Clone, Copy)]
+pub enum GridMenu {
+    Column,
+    Row,
+    Cells,
+}
 
 /// Empty rows and columns shown past the data, so there's room to type.
 const BUFFER_ROWS: usize = 50;
@@ -70,9 +79,20 @@ impl App {
         let mut sort_request = None;
         let mut new_sel = None;
         let mut resize: Option<(usize, f32)> = None;
+        // A finished column drag: (first column, count, gap to drop before).
+        let mut col_move: Option<(usize, usize, usize)> = None;
+        let mut menu_cmd: Option<Cmd> = None;
+        let grid_menu = &mut self.grid_menu;
+
+        // The table's own background: rows without a shade, the space past
+        // the last column, and the scroll bar tracks. Nothing else paints
+        // here, so without it the window's clear color (black) shows.
+        ui.painter()
+            .rect_filled(ui.available_rect_before_wrap(), 0.0, colors.bg);
 
         egui::ScrollArea::both()
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show_viewport(ui, |ui, viewport| {
                 ui.set_min_size(content);
                 let origin = ui.min_rect().min;
@@ -275,7 +295,168 @@ impl App {
                 let shift = ui.input(|i| i.modifiers.shift);
                 let w = tab.doc.width().max(1);
                 let h = tab.doc.rows.len().max(1);
-                if (resp.drag_started() || resp.clicked())
+                let moving_id = ui.scope_id().with("moving_cols");
+                let whole_cols = *sel.rows().start() == 0 && *sel.rows().end() + 1 >= h;
+                let whole_rows = *sel.cols().start() == 0 && *sel.cols().end() + 1 >= w;
+                // The gap between columns nearest the pointer.
+                let gap_at = |x: f32| -> usize {
+                    let cx = x - origin.x;
+                    match lay.col_at(cx) {
+                        Some(c) if cx > (lay.col_x[c] + lay.col_x[c + 1]) / 2.0 => c + 1,
+                        Some(c) => c,
+                        None if cx < label_w => 0,
+                        None => n_cols,
+                    }
+                };
+                // Dragging a column label moves that column, or all the
+                // selected columns when it is one of them. Shift+drag still
+                // extends the selection.
+                if resp.drag_started_by(egui::PointerButton::Primary)
+                    && !shift
+                    && let Some(p) = ui.input(|i| i.pointer.press_origin())
+                    && let Hit::ColLabel(c) = hit(p)
+                {
+                    let (c0, nc) = if whole_cols && sel.cols().contains(&c) {
+                        (*sel.cols().start(), sel.col_count())
+                    } else {
+                        (c, 1)
+                    };
+                    new_sel = Some(Selection {
+                        anchor: (0, c0),
+                        cursor: (h - 1, c0 + nc - 1),
+                    });
+                    ui.memory_mut(|m| m.data.insert_temp(moving_id, (c0, nc, c0)));
+                }
+                let moving: Option<(usize, usize, usize)> = ui.memory(|m| m.data.get_temp(moving_id));
+                if let Some((c0, nc, last_gap)) = moving {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                    let pos = ui.input(|i| i.pointer.latest_pos());
+                    let gap = pos.map_or(last_gap, |p| gap_at(p.x));
+                    let released = resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down());
+                    if released {
+                        col_move = Some((c0, nc, gap));
+                        ui.memory_mut(|m| m.data.remove::<(usize, usize, usize)>(moving_id));
+                    } else {
+                        ui.memory_mut(|m| m.data.insert_temp(moving_id, (c0, nc, gap)));
+                        // Where it will land, and a ghost of the dragged labels.
+                        let x = sx(gap);
+                        painter.line_segment(
+                            [pos2(x, screen.min.y), pos2(x, screen.max.y)],
+                            Stroke::new(3.0, colors.cursor),
+                        );
+                        if let Some(p) = pos {
+                            let ghost = Rect::from_min_size(
+                                pos2(p.x - 20.0, screen.min.y + 2.0),
+                                vec2((sx(c0 + nc) - sx(c0)).min(400.0), row_h - 4.0),
+                            );
+                            painter.rect_filled(ghost, 3.0, colors.label_sel.gamma_multiply(0.9));
+                            let name = if nc > 1 {
+                                format!("{nc} columns")
+                            } else if letters {
+                                ops::column_letters(c0)
+                            } else {
+                                (c0 + 1).to_string()
+                            };
+                            painter.text(
+                                ghost.center(),
+                                Align2::CENTER_CENTER,
+                                name,
+                                font.clone(),
+                                colors.label_text,
+                            );
+                            if p.x > screen.max.x - 30.0 || p.x < screen.min.x + label_w + 30.0 {
+                                ui.scroll_to_rect(Rect::from_center_size(p, Vec2::splat(row_h)), None);
+                            }
+                        }
+                    }
+                }
+                // Right-click: select what's under the pointer unless it is
+                // already selected, then show a menu for it.
+                if resp.secondary_clicked()
+                    && let Some(p) = resp.interact_pointer_pos()
+                {
+                    match hit(p) {
+                        Hit::ColLabel(c) => {
+                            if !(whole_cols && sel.cols().contains(&c)) {
+                                new_sel = Some(Selection {
+                                    anchor: (0, c),
+                                    cursor: (h - 1, c),
+                                });
+                            }
+                            *grid_menu = Some(GridMenu::Column);
+                        }
+                        Hit::RowLabel(r) => {
+                            if !(whole_rows && sel.rows().contains(&r)) {
+                                new_sel = Some(Selection {
+                                    anchor: (r, 0),
+                                    cursor: (r, w - 1),
+                                });
+                            }
+                            *grid_menu = Some(GridMenu::Row);
+                        }
+                        // Inside a selected whole column or row: that menu.
+                        Hit::Cell(r, c) if sel.contains(r, c) && whole_cols && !whole_rows => {
+                            *grid_menu = Some(GridMenu::Column);
+                        }
+                        Hit::Cell(r, c) if sel.contains(r, c) && whole_rows && !whole_cols => {
+                            *grid_menu = Some(GridMenu::Row);
+                        }
+                        Hit::Cell(r, c) => {
+                            if !sel.contains(r, c) {
+                                new_sel = Some(Selection::at(r, c));
+                            }
+                            *grid_menu = Some(GridMenu::Cells);
+                        }
+                        _ => *grid_menu = None,
+                    }
+                }
+                if grid_menu.is_some() {
+                    resp.context_menu(|ui| {
+                        let item = |ui: &mut Ui, label: &str, cmd: Cmd, out: &mut Option<Cmd>| {
+                            if ui.button(label).clicked() {
+                                *out = Some(cmd);
+                                ui.close();
+                            }
+                        };
+                        match *grid_menu {
+                            Some(GridMenu::Column) => {
+                                item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
+                                item(ui, "Copy with Header", Cmd::CopyWithHeader, &mut menu_cmd);
+                                item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
+                                item(ui, "Delete Column(s)", Cmd::RemoveCols, &mut menu_cmd);
+                                ui.separator();
+                                item(ui, "Insert Column Before", Cmd::InsertColsBefore, &mut menu_cmd);
+                                item(ui, "Insert Column After", Cmd::InsertColsAfter, &mut menu_cmd);
+                                item(ui, "Duplicate Column(s)", Cmd::DuplicateCols, &mut menu_cmd);
+                                ui.separator();
+                                item(ui, "Search in Column…", Cmd::Find, &mut menu_cmd);
+                                item(ui, "Sort Ascending", Cmd::SortColAsc, &mut menu_cmd);
+                                item(ui, "Sort Descending", Cmd::SortColDesc, &mut menu_cmd);
+                            }
+                            Some(GridMenu::Row) => {
+                                item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
+                                item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
+                                item(ui, "Delete Row(s)", Cmd::RemoveRows, &mut menu_cmd);
+                                ui.separator();
+                                item(ui, "Insert Row Before", Cmd::InsertRowsBefore, &mut menu_cmd);
+                                item(ui, "Insert Row After", Cmd::InsertRowsAfter, &mut menu_cmd);
+                                item(ui, "Duplicate Row(s)", Cmd::DuplicateRows, &mut menu_cmd);
+                                ui.separator();
+                                item(ui, "Search in Row…", Cmd::Find, &mut menu_cmd);
+                            }
+                            Some(GridMenu::Cells) => {
+                                item(ui, "Cut", Cmd::Cut, &mut menu_cmd);
+                                item(ui, "Copy", Cmd::Copy, &mut menu_cmd);
+                                item(ui, "Clear", Cmd::ClearCells, &mut menu_cmd);
+                                ui.separator();
+                                item(ui, "Edit Cell", Cmd::EditCell, &mut menu_cmd);
+                            }
+                            None => {}
+                        }
+                    });
+                }
+                if moving.is_none()
+                    && (resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked())
                     && let Some(p) = resp.interact_pointer_pos()
                 {
                     let anchor = if shift { sel.anchor } else { (usize::MAX, usize::MAX) };
@@ -310,7 +491,7 @@ impl App {
                         }),
                     }
                 }
-                if resp.dragged() {
+                if resp.dragged_by(egui::PointerButton::Primary) && moving.is_none() {
                     let resizing: Option<usize> = ui.memory(|m| m.data.get_temp(ui.scope_id().with("resizing")));
                     if let Some(c) = resizing {
                         let wnow = lay.col_x[c + 1] - lay.col_x[c];
@@ -344,16 +525,28 @@ impl App {
                 }
 
                 // Keep the cursor visible.
+                // A whole selected column doesn't scroll up or down (its
+                // main cell is in the last row), nor a whole row sideways.
                 if let Some((r, c)) = scroll_to {
                     let r = r.min(n_rows - 1);
                     let c = c.min(n_cols - 1);
-                    if r >= lay.frozen_rows {
-                        let rect = Rect::from_min_max(
-                            pos2(sx(c) - label_w, origin.y + lay.row_y(r) - row_h - frozen_h),
-                            pos2(sx(c + 1), origin.y + lay.row_y(r) + row_h),
-                        );
-                        ui.scroll_to_rect(rect, None);
+                    let (cur_cols, cur_rows) = (
+                        *tab.sel.rows().start() == 0 && *tab.sel.rows().end() + 1 >= h,
+                        *tab.sel.cols().start() == 0 && *tab.sel.cols().end() + 1 >= w,
+                    );
+                    let mut rect = Rect::from_min_max(
+                        pos2(sx(c) - label_w, origin.y + lay.row_y(r) - row_h - frozen_h),
+                        pos2(sx(c + 1), origin.y + lay.row_y(r) + row_h),
+                    );
+                    if cur_cols || r < lay.frozen_rows {
+                        rect.min.y = screen.center().y;
+                        rect.max.y = screen.center().y;
                     }
+                    if cur_rows {
+                        rect.min.x = screen.center().x;
+                        rect.max.x = screen.center().x;
+                    }
+                    ui.scroll_to_rect(rect, None);
                 }
 
                 // In-place editor.
@@ -397,6 +590,12 @@ impl App {
                 tab.doc.col_widths.resize(c + 1, default_w);
             }
             tab.doc.col_widths[c] = wnew;
+        }
+        if let Some((c0, nc, gap)) = col_move {
+            self.move_columns(c0, nc, gap);
+        }
+        if let Some(cmd) = menu_cmd {
+            self.run(ui.ctx(), cmd);
         }
         if let Some(c) = sort_request {
             let tab = &self.tabs[self.active];
@@ -486,6 +685,7 @@ enum Hit {
 }
 
 struct Colors {
+    bg: Color32,
     text: Color32,
     header: Color32,
     header_text: Color32,
@@ -504,6 +704,7 @@ impl Colors {
     fn new(dark: bool) -> Colors {
         if dark {
             Colors {
+                bg: Color32::from_gray(24),
                 text: Color32::from_gray(225),
                 header: Color32::from_rgb(38, 48, 62),
                 header_text: Color32::from_rgb(150, 200, 255),
@@ -519,6 +720,7 @@ impl Colors {
             }
         } else {
             Colors {
+                bg: Color32::WHITE,
                 text: Color32::from_gray(20),
                 header: Color32::from_rgb(222, 233, 247),
                 header_text: Color32::from_rgb(20, 60, 120),

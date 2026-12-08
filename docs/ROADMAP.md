@@ -17,7 +17,8 @@
 - ✅ Command launcher (Ctrl+L / Ctrl+Shift+P) and chord shortcuts such as Ctrl+K Ctrl+E
 - ✅ Statistics, unique values with histogram, sum and mean of the selection in the status bar
 - ✅ Update check (GitHub releases, monthly, off-thread), recent files, preferences, multiple tabs, drag and drop
-- ✅ CLI: `info`, `convert`, `sort`, `dedupe`, `stats`, `unique`
+- ✅ CLI for agents: read (`info`, `headers`, `rows`, `get`, `search`, `stats`, `unique`), edit in place (`create`, `set`, `insert-rows`, `delete-rows`, `insert-column`, `delete-columns`, `rename-column`, `move-column`, `replace`) and transform (`sort`, `dedupe`, `convert`), with column names, `--where` filters, `--dry-run` and `--json`
+- ✅ Folder view (Ctrl+B), column and cell context menus, drag a column label to move columns, always-visible scroll bars
 - ✅ Minimal quoting on save, "trailing delimiters" padding, `.dsv`/`.psv` defaults, case-sensitive sorting by default, read-only prompt at 100 MB
 - ✅ Status bar with selection size, cell length, sum and mean, delimiter, standard, encoding, line ending and Editable. Startup update notice with "Don't alert me again about this version".
 
@@ -33,7 +34,7 @@
 | Middle-drag to increment or decrement, UUID v7, Add or Update ID Column | S |
 | Editable keyboard shortcuts (a JSON file plus a Preferences tab, with conflict detection) | M |
 | Per-extension default parameters (File Extension Options) | S |
-| Side bar with a folder tree and Go to File (Ctrl+P), New Window shown in the tab list | M |
+| Go to File (Ctrl+P) and New Window shown in the tab list (the folder view is done) | M |
 | Column Analysis tab and Pivot Table (sum, mean, median, count, variance, std dev) | L |
 | Column Lookup (a VLOOKUP across tabs) | M |
 | Import and export JSON or XML | M |

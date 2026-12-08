@@ -23,6 +23,9 @@ pub struct Settings {
     pub read_only_prompt_mb: u64,
     pub recent_max: usize,
     pub check_for_updates: bool,
+    /// The folder view on the left, and the folders it lists.
+    pub show_folders: bool,
+    pub folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -41,6 +44,8 @@ impl Default for Settings {
             read_only_prompt_mb: 100,
             recent_max: 15,
             check_for_updates: true,
+            show_folders: true,
+            folders: Vec::new(),
         }
     }
 }

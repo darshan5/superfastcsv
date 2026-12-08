@@ -7,6 +7,7 @@ mod commands;
 mod config;
 mod csv;
 mod doc;
+mod folders;
 mod fonts;
 mod fsio;
 mod grid;
