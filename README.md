@@ -4,7 +4,7 @@ A fast CSV editor written in pure Rust (Windows and macOS). It opens files with
 millions of rows quickly, keeps every action one search away in the command
 launcher, and comes with a console CLI for scripts and AI agents.
 
-![superfastcsv showing a 100,000-row CSV file](docs/screenshot.png)
+![superfastcsv with the folder view open, showing a 100,000-row CSV file](docs/screenshot.png)
 
 ## Download
 
